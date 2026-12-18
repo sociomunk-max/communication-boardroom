@@ -1,0 +1,275 @@
+// Production database schema for The Communication Boardroom.
+// PostgreSQL 16 + pgvector. The MVP in this repo persists sessions in the
+// browser (src/lib/memory.ts implements the same shape behind MemoryStore);
+// this schema is what the hosted product's API writes to.
+
+generator client {
+  provider        = "prisma-client-js"
+  previewFeatures = ["postgresqlExtensions"]
+}
+
+datasource db {
+  provider   = "postgresql"
+  url        = env("DATABASE_URL")
+  extensions = [vector, pg_trgm]
+}
+
+// ───────────────────────── Identity & billing ─────────────────────────
+
+model Organization {
+  id         String       @id @default(cuid())
+  name       String
+  plan       Plan         @default(TEAMS)
+  seats      Int          @default(5)
+  ssoDomain  String?      @unique
+  members    Membership[]
+  scenarios  Scenario[]
+  documents  KnowledgeDoc[]
+  createdAt  DateTime     @default(now())
+}
+
+model User {
+  id            String        @id @default(cuid())
+  authId        String        @unique // id from the auth provider
+  email         String        @unique
+  name          String?
+  role          String?       // "Founder", "Sales lead"… used to personalise coaching
+  plan          Plan          @default(FREE)
+  stripeId      String?       @unique
+  timezone      String?
+  memberships   Membership[]
+  sessions      Session[]
+  profile       SkillProfile?
+  memories      CoachMemory[]
+  debates       Debate[]
+  goals         Goal[]
+  consents      Consent[]
+  createdAt     DateTime      @default(now())
+  deletedAt     DateTime?
+}
+
+model Membership {
+  id     String       @id @default(cuid())
+  user   User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  userId String
+  org    Organization @relation(fields: [orgId], references: [id], onDelete: Cascade)
+  orgId  String
+  role   OrgRole      @default(MEMBER)
+  @@unique([userId, orgId])
+}
+
+model Consent {
+  id        String      @id @default(cuid())
+  user      User        @relation(fields: [userId], references: [id], onDelete: Cascade)
+  userId    String
+  kind      ConsentKind // AUDIO_STORAGE, VIDEO_ANALYSIS, VOICE_CLONE, TRAINING
+  granted   Boolean
+  createdAt DateTime    @default(now())
+}
+
+// ───────────────────────── Coaches & scenarios ─────────────────────────
+
+model Coach {
+  id          String   @id // "storyteller", "presenter", …
+  name        String
+  title       String
+  persona     String   // system prompt
+  framework   String
+  voiceId     String?  // TTS / cloned voice id
+  avatarId    String?  // avatar rig id
+  color       String
+  version     Int      @default(1)
+  active      Boolean  @default(true)
+}
+
+model Scenario {
+  id          String        @id @default(cuid())
+  org         Organization? @relation(fields: [orgId], references: [id])
+  orgId       String?
+  mode        String        // ModeId
+  title       String
+  brief       String
+  audience    String[]      // AudienceId[]
+  coaches     String[]      // CoachId[]
+  rubric      Json          // custom metric weights / pass criteria
+  createdAt   DateTime      @default(now())
+  sessions    Session[]
+}
+
+// ───────────────────────── Sessions ─────────────────────────
+
+model Session {
+  id             String         @id @default(cuid())
+  user           User           @relation(fields: [userId], references: [id], onDelete: Cascade)
+  userId         String
+  scenario       Scenario?      @relation(fields: [scenarioId], references: [id])
+  scenarioId     String?
+  mode           String
+  title          String
+  intensity      String         @default("standard")
+  status         SessionStatus  @default(LIVE)
+  startedAt      DateTime       @default(now())
+  endedAt        DateTime?
+  durationSec    Int?
+  overall        Int?
+  metrics        Json?          // Record<MetricKey, number>
+  stats          Json?          // wpm, filler rate, pitch variety…
+  triggerCounts  Json?          // rule id → count (feeds habits)
+  techniques     Json?
+  headline       String?
+  drills         String[]
+  audioUrl       String?        // object storage, only with AUDIO_STORAGE consent
+  videoUrl       String?
+  coaches        String[]
+  audience       String[]
+  utterances     Utterance[]
+  events         SessionEvent[]
+  interruptions  Interruption[]
+  attention      AttentionSample[]
+  debriefs       CoachDebrief[]
+  @@index([userId, startedAt])
+  @@index([mode])
+}
+
+/// One finalised speech segment with word timings.
+model Utterance {
+  id         String   @id @default(cuid())
+  session    Session  @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  sessionId  String
+  startMs    Int
+  endMs      Int
+  text       String
+  words      Json     // [{ text, t, conf }]
+  features   Json     // pitch, energy, wpm for the segment
+  embedding  Unsupported("vector(1536)")?
+  @@index([sessionId, startMs])
+}
+
+model SessionEvent {
+  id        String   @id @default(cuid())
+  session   Session  @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  sessionId String
+  t         Int      // ms since start
+  kind      String   // fix | praise | attention-drop | attention-peak | milestone
+  label     String
+  coachId   String?
+  detail    String?
+  @@index([sessionId, t])
+}
+
+model Interruption {
+  id        String   @id @default(cuid())
+  session   Session  @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  sessionId String
+  t         Int
+  coachId   String
+  triggerId String
+  severity  Int
+  polarity  String
+  lines     String[]
+  source    String   // engine | claude
+  helpful   Boolean? // user feedback (thumbs) → tunes the moderator
+}
+
+model AttentionSample {
+  id        BigInt  @id @default(autoincrement())
+  session   Session @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  sessionId String
+  t         Int
+  avg       Float
+  perPerson Json    // { investor: 62, ceo: 48, … }
+  @@index([sessionId, t])
+}
+
+model CoachDebrief {
+  id        String  @id @default(cuid())
+  session   Session @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  sessionId String
+  coachId   String
+  note      String
+  source    String
+}
+
+// ───────────────────────── Long-term memory ─────────────────────────
+
+/// Rolling skill profile, updated after every session (materialised view of history).
+model SkillProfile {
+  userId          String   @id
+  user            User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  sessionCount    Int      @default(0)
+  metricsEma      Json     // exponential moving average per metric
+  habits          Json     // rule id → recent frequency (boosts moderator priority)
+  techniques      Json     // technique → count
+  baselinePitchHz Float?
+  preferredWpm    Int?
+  updatedAt       DateTime @updatedAt
+}
+
+/// Each coach keeps its own memories of the user (independent memory per agent).
+model CoachMemory {
+  id         String   @id @default(cuid())
+  user       User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  userId     String
+  coachId    String
+  kind       String   // observation | breakthrough | preference | commitment
+  content    String
+  salience   Float    @default(0.5)
+  sessionId  String?
+  embedding  Unsupported("vector(1536)")?
+  createdAt  DateTime @default(now())
+  lastUsedAt DateTime?
+  @@index([userId, coachId])
+}
+
+model Goal {
+  id        String    @id @default(cuid())
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  userId    String
+  title     String    // "Keynote at SaaStr"
+  dueAt     DateTime?
+  mode      String?
+  targets   Json      // { confidence: 80, fillerRate: 2 }
+  createdAt DateTime  @default(now())
+}
+
+model Debate {
+  id             String   @id @default(cuid())
+  user           User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  userId         String
+  topic          String
+  mode           String
+  turns          Json
+  agreements     String[]
+  disagreements  Json
+  recommendation String
+  createdAt      DateTime @default(now())
+}
+
+// ───────────────────────── RAG knowledge ─────────────────────────
+
+/// Frameworks, playbooks and company material the coaches can cite.
+model KnowledgeDoc {
+  id        String          @id @default(cuid())
+  org       Organization?   @relation(fields: [orgId], references: [id])
+  orgId     String?         // null = global coaching library
+  coachId   String?         // scope a doc to one coach's library
+  title     String
+  source    String
+  chunks    KnowledgeChunk[]
+  createdAt DateTime        @default(now())
+}
+
+model KnowledgeChunk {
+  id        String       @id @default(cuid())
+  doc       KnowledgeDoc @relation(fields: [docId], references: [id], onDelete: Cascade)
+  docId     String
+  ord       Int
+  content   String
+  embedding Unsupported("vector(1536)")?
+  @@index([docId, ord])
+}
+
+enum Plan { FREE PRO EXECUTIVE TEAMS ENTERPRISE }
+enum OrgRole { OWNER ADMIN MANAGER MEMBER }
+enum SessionStatus { LIVE COMPLETE ABANDONED }
+enum ConsentKind { AUDIO_STORAGE VIDEO_ANALYSIS VOICE_CLONE TRAINING }

@@ -1,0 +1,71 @@
+@import "tailwindcss";
+
+@theme {
+  --color-ink-0: #06070a;
+  --color-ink-1: #0b0d12;
+  --color-ink-2: #12151c;
+  --color-ink-3: #1a1e27;
+  --color-line: rgba(255, 255, 255, 0.08);
+  --color-line-strong: rgba(255, 255, 255, 0.14);
+  --color-text: #efefef;
+  --color-muted: #9c9c9c;
+  --color-faint: #6b6f78;
+  --color-accent: #338ced;
+  --color-good: #34d399;
+  --color-warn: #fbbf24;
+  --color-bad: #f87171;
+  --font-sans: "Inter", ui-sans-serif, -apple-system, BlinkMacSystemFont, "SF Pro Display", "Segoe UI", Roboto, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, "SF Mono", Menlo, monospace;
+}
+
+:root { color-scheme: dark; }
+html, body { background: var(--color-ink-0); color: var(--color-text); }
+body {
+  font-family: var(--font-sans);
+  -webkit-font-smoothing: antialiased;
+  background:
+    radial-gradient(1200px 600px at 50% -10%, rgba(51, 140, 237, 0.10), transparent 60%),
+    radial-gradient(900px 500px at 90% 10%, rgba(167, 139, 250, 0.07), transparent 60%),
+    var(--color-ink-0);
+  min-height: 100vh;
+}
+::selection { background: rgba(51, 140, 237, 0.35); }
+
+.glass {
+  background: linear-gradient(180deg, rgba(255,255,255,0.055), rgba(255,255,255,0.02));
+  border: 1px solid var(--color-line);
+  backdrop-filter: blur(24px) saturate(140%);
+  -webkit-backdrop-filter: blur(24px) saturate(140%);
+  box-shadow: 0 1px 0 rgba(255,255,255,0.05) inset, 0 20px 60px -20px rgba(0,0,0,0.6);
+}
+.hairline { border-color: var(--color-line); }
+.label { font-size: 11px; letter-spacing: 0.12em; text-transform: uppercase; color: var(--color-faint); font-weight: 500; }
+.tabular { font-variant-numeric: tabular-nums; }
+
+/* The 3D boardroom table */
+.room { perspective: 1400px; perspective-origin: 50% 20%; }
+.table-surface {
+  transform: rotateX(62deg);
+  transform-style: preserve-3d;
+  background:
+    radial-gradient(ellipse at 50% 45%, rgba(51,140,237,0.18), transparent 55%),
+    linear-gradient(180deg, #171b24, #0d1016);
+  border: 1px solid rgba(255,255,255,0.10);
+  box-shadow: 0 0 0 1px rgba(0,0,0,0.6), 0 60px 120px -30px rgba(0,0,0,0.9), inset 0 0 80px rgba(51,140,237,0.08);
+}
+.table-grid {
+  background-image: linear-gradient(rgba(255,255,255,0.04) 1px, transparent 1px), linear-gradient(90deg, rgba(255,255,255,0.04) 1px, transparent 1px);
+  background-size: 40px 40px;
+  mask-image: radial-gradient(ellipse at center, black 40%, transparent 75%);
+}
+
+@keyframes breathe { 0%,100% { transform: scale(1); opacity: .55 } 50% { transform: scale(1.08); opacity: .9 } }
+.breathe { animation: breathe 3.2s ease-in-out infinite; }
+@keyframes talk { 0%,100% { transform: scaleY(0.3) } 50% { transform: scaleY(1) } }
+.talk-bar { animation: talk 0.42s ease-in-out infinite; transform-origin: center; }
+@keyframes sweep { from { transform: translateX(-100%) } to { transform: translateX(100%) } }
+.sweep { animation: sweep 2.6s linear infinite; }
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation-duration: 0.001ms !important; animation-iteration-count: 1 !important; transition-duration: 0.001ms !important; }
+}
